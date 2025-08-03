@@ -1,0 +1,252 @@
+import { useState, useRef, useEffect } from 'react';
+
+// Use this hook for API calls
+// The 'useChat' hook handles communication with the Gemini API, including managing chat history.
+// It also provides a loading state and an error state for better UX.
+const useChat = () => {
+  const [messages, setMessages] = useState([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState(null);
+
+  const sendMessage = async (userMessage) => {
+    setIsLoading(true);
+    setError(null);
+
+    // Initial message from the user is pushed to the history.
+    const newMessage = { role: 'user', content: userMessage };
+    setMessages(currentMessages => [...currentMessages, newMessage]);
+
+    try {
+      // Define chat history to be sent to the API.
+      // The API call is structured to handle the conversational flow.
+      let chatHistory = [{
+        role: "user",
+        parts: [{ text: userMessage }]
+      }];
+      const payload = { contents: chatHistory };
+      const apiKey = "" // Canvas will provide the API key
+      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+
+      // Call the API with exponential backoff for retries
+      const callApiWithBackoff = async (attempt = 0) => {
+        try {
+          const response = await fetch(apiUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+
+          if (response.status === 429 && attempt < 3) {
+            const delay = Math.pow(2, attempt) * 1000;
+            console.log(`Rate limit hit, retrying in ${delay}ms...`);
+            await new Promise(res => setTimeout(res, delay));
+            return callApiWithBackoff(attempt + 1);
+          }
+
+          if (!response.ok) {
+            const errorData = await response.json();
+            throw new Error(errorData.error.message || `API error: ${response.statusText}`);
+          }
+          return response;
+        } catch (err) {
+          if (attempt < 3) {
+            const delay = Math.pow(2, attempt) * 1000;
+            console.error(`Fetch error, retrying in ${delay}ms...`, err);
+            await new Promise(res => setTimeout(res, delay));
+            return callApiWithBackoff(attempt + 1);
+          }
+          throw err;
+        }
+      };
+
+      const response = await callApiWithBackoff();
+      const result = await response.json();
+
+      if (result.candidates && result.candidates.length > 0 &&
+          result.candidates[0].content && result.candidates[0].content.parts &&
+          result.candidates[0].content.parts.length > 0) {
+        const botResponseText = result.candidates[0].content.parts[0].text;
+        const botMessage = { role: 'bot', content: botResponseText };
+        setMessages(currentMessages => [...currentMessages, botMessage]);
+      } else {
+        throw new Error('Unexpected API response format');
+      }
+    } catch (err) {
+      console.error("Failed to fetch from Gemini API:", err);
+      setError("Maaf, API se jawab nahi aa paya. Dobara koshish karein.");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return { messages, sendMessage, isLoading, error };
+};
+
+// Main App component
+export default function App() {
+  const [input, setInput] = useState('');
+  const [messages, setMessages] = useState([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const messagesEndRef = useRef(null);
+
+  const scrollToBottom = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  };
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages]);
+
+  const handleSendMessage = async () => {
+    if (input.trim() === '') return;
+
+    const userMessage = input.trim();
+    setMessages(prevMessages => [...prevMessages, { role: 'user', content: userMessage }]);
+    setInput('');
+    setIsLoading(true);
+
+    let botResponse = '';
+
+    // Check for the specific owner query in both Hindi and English
+    // We convert the user message to lowercase for a robust check
+    const lowerCaseMessage = userMessage.toLowerCase();
+
+    if (
+      lowerCaseMessage.includes('owner') ||
+      lowerCaseMessage.includes('malik') ||
+      lowerCaseMessage.includes('tumhara malik kon') ||
+      lowerCaseMessage.includes('who is your owner') ||
+      lowerCaseMessage.includes('apka owner kon') ||
+      lowerCaseMessage.includes('tumhare owner ka nam')
+    ) {
+      botResponse = 'Mera owner Aliyan hai.';
+    } else if (
+      lowerCaseMessage.includes('tumhara naam') ||
+      lowerCaseMessage.includes('your name') ||
+      lowerCaseMessage.includes('what is your name') ||
+      lowerCaseMessage.includes('aapka naam')
+    ) {
+      botResponse = 'Mera naam Aliyan ChatGPT hai.';
+    } else {
+      // Use the Gemini API for other conversational messages.
+      try {
+        const payload = {
+          contents: [{
+            role: "user",
+            parts: [{ text: userMessage }]
+          }]
+        };
+        const apiKey = "" // Canvas will automatically provide the API key
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+
+        // Call the API with exponential backoff for retries
+        const callApiWithBackoff = async (attempt = 0) => {
+            try {
+              const response = await fetch(apiUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+              });
+
+              if (response.status === 429 && attempt < 3) {
+                const delay = Math.pow(2, attempt) * 1000;
+                console.log(`Rate limit hit, retrying in ${delay}ms...`);
+                await new Promise(res => setTimeout(res, delay));
+                return callApiWithBackoff(attempt + 1);
+              }
+
+              if (!response.ok) {
+                const errorData = await response.json();
+                throw new Error(errorData.error.message || `API error: ${response.statusText}`);
+              }
+              return response;
+            } catch (err) {
+              if (attempt < 3) {
+                const delay = Math.pow(2, attempt) * 1000;
+                console.error(`Fetch error, retrying in ${delay}ms...`, err);
+                await new Promise(res => setTimeout(res, delay));
+                return callApiWithBackoff(attempt + 1);
+              }
+              throw err;
+            }
+          };
+
+        const response = await callApiWithBackoff();
+        const result = await response.json();
+
+        if (result.candidates && result.candidates.length > 0 &&
+            result.candidates[0].content && result.candidates[0].content.parts &&
+            result.candidates[0].content.parts.length > 0) {
+          botResponse = result.candidates[0].content.parts[0].text;
+        } else {
+          botResponse = 'Maaf, main abhi jawab nahi de paa raha hoon.';
+        }
+      } catch (error) {
+        console.error("API call failed:", error);
+        botResponse = 'Network error. Dobara koshish karein.';
+      }
+    }
+
+    setMessages(prevMessages => [...prevMessages, { role: 'bot', content: botResponse }]);
+    setIsLoading(false);
+  };
+
+  const handleKeyDown = (e) => {
+    if (e.key === 'Enter') {
+      handleSendMessage();
+    }
+  };
+
+  return (
+    <div className="flex flex-col items-center justify-center min-h-screen bg-gray-100 p-4 font-sans">
+      {/* Main chat card container */}
+      <div className="flex flex-col w-full max-w-2xl h-[80vh] bg-white rounded-2xl shadow-xl overflow-hidden">
+        {/* Chat header */}
+        <div className="bg-gradient-to-r from-blue-500 to-purple-600 text-white p-4 text-center text-2xl font-bold">
+          Aliyan ChatGPT
+        </div>
+
+        {/* Chat messages display area */}
+        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {messages.map((message, index) => (
+            <div key={index} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+              <div className={`p-3 rounded-xl max-w-[80%] ${message.role === 'user'
+                  ? 'bg-blue-500 text-white rounded-br-none'
+                  : 'bg-gray-200 text-gray-800 rounded-bl-none'
+                }`}>
+                {message.content}
+              </div>
+            </div>
+          ))}
+          {isLoading && (
+            <div className="flex justify-start">
+              <div className="p-3 rounded-xl bg-gray-200 text-gray-800 rounded-bl-none">
+                <span className="animate-pulse">...</span>
+              </div>
+            </div>
+          )}
+          <div ref={messagesEndRef} />
+        </div>
+
+        {/* Chat input area */}
+        <div className="p-4 border-t border-gray-200 flex items-center gap-2">
+          <input
+            type="text"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder="Message"
+            className="flex-1 p-3 rounded-full border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all duration-200"
+          />
+          <button
+            onClick={handleSendMessage}
+            className="bg-blue-500 text-white p-3 rounded-full shadow-lg hover:bg-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all duration-200"
+            disabled={isLoading || input.trim() === ''}
+          >
+            Send
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
